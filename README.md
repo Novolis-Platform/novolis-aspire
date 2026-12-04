@@ -56,7 +56,7 @@ Aspire hosting integrations for the Novolis platform.
 | --- | --- |
 | [Novolis.Aspire.Hosting.Signoz](src/Novolis.Aspire.Hosting.Signoz/README.md) | Local [SigNoz](https://signoz.io/) stack (ZooKeeper, ClickHouse, UI, OTLP collector) for AppHosts |
 
-Restore from **GitHub Packages** (`2026.1.*`) and **nuget.org**. Use **`Novolis.Platform.slnx`** for local ProjectReference iteration on Aspire-related platform libs.
+Restore from **GitHub Packages** (`2027.0.*`) and **nuget.org**. Use **`Novolis.Platform.slnx`** for local ProjectReference iteration on Aspire-related platform libs.
 
 ## SigNoz
 
