@@ -4,7 +4,7 @@ Add **Novolis.Aspire.Hosting.Signoz** to an Aspire AppHost to run SigNoz alongsi
 
 ## Prerequisites
 
-- .NET 10 SDK and Aspire workload
+- .NET 11 SDK and Aspire workload
 - Docker or Podman
 
 ## Package reference

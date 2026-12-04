@@ -14,7 +14,7 @@ Aspire hosting integration that provisions a local SigNoz observability stack (C
 dotnet add package Novolis.Aspire.Hosting.Signoz
 ```
 
-**Prerequisites:** [.NET 10 SDK](https://dotnet.microsoft.com/download), Aspire AppHost, container runtime (Docker/Podman).
+**Prerequisites:** [.NET 11 SDK](https://dotnet.microsoft.com/download), Aspire AppHost, container runtime (Docker/Podman).
 
 ## Quick start
 
