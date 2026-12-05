@@ -45,19 +45,25 @@ public static class SignozHostingExtensions
         var zookeeperName = $"{name}-zookeeper-1";
         var clickhouseName = $"{name}-clickhouse";
         var signozUiName = $"{name}-signoz";
-        var migratorName = $"{name}-migrator";
-
         var assetsPath = SignozAssetProvisioner.PrepareStackAssets(
             name,
             zookeeperHost: zookeeperName,
             clickhouseHost: clickhouseName,
             signozHost: signozUiName);
 
-        var clickhouseAssets = Path.Combine(assetsPath, "clickhouse");
-        var otelConfigPath = Path.Combine(assetsPath, "otel-collector-config.yaml");
-        var opampConfigPath = Path.Combine(assetsPath, "otel-collector-opamp-config.yaml");
+        var zookeeper = AddZookeeper(builder, name, zookeeperName, options);
+        var clickhouse = AddClickHouse(builder, name, clickhouseName, assetsPath, options, zookeeper);
+        var signozUi = AddSignozUi(builder, name, signozUiName, clickhouseName, httpPort, options, clickhouse);
+        var migrator = AddMigrator(builder, $"{name}-migrator", clickhouseName, options, clickhouse);
+        return AddCollector(builder, name, assetsPath, clickhouseName, signozUiName, otlpGrpcPort, otlpHttpPort, options, signozUi, clickhouse, migrator);
+    }
 
-        var zookeeper = ConfigureContainer(
+    private static IResourceBuilder<ContainerResource> AddZookeeper(
+        IDistributedApplicationBuilder builder,
+        string name,
+        string zookeeperName,
+        SignozHostingOptions options) =>
+        ConfigureContainer(
                 builder.AddContainer(zookeeperName, SignozContainerImageTags.ZookeeperImage, SignozContainerImageTags.ZookeeperTag),
                 options.Lifetime,
                 options.ZookeeperContainerName)
@@ -71,7 +77,16 @@ public static class SignozHostingExtensions
             .WithHttpEndpoint(targetPort: 8080, name: "http")
             .WithHttpHealthCheck("/commands/ruok", endpointName: "http", statusCode: 200);
 
-        var clickhouse = ConfigureContainer(
+    private static IResourceBuilder<ContainerResource> AddClickHouse(
+        IDistributedApplicationBuilder builder,
+        string name,
+        string clickhouseName,
+        string assetsPath,
+        SignozHostingOptions options,
+        IResourceBuilder<ContainerResource> zookeeper)
+    {
+        var clickhouseAssets = Path.Combine(assetsPath, "clickhouse");
+        return ConfigureContainer(
                 builder.AddContainer(clickhouseName, SignozContainerImageTags.ClickHouseImage, SignozContainerImageTags.ClickHouseTag),
                 options.Lifetime,
                 options.ClickHouseContainerName)
@@ -86,8 +101,17 @@ public static class SignozHostingExtensions
             .WithHttpEndpoint(targetPort: 8123, name: "http")
             .WithHttpHealthCheck("/ping", endpointName: "http", statusCode: 200)
             .WaitFor(zookeeper);
+    }
 
-        var signozUi = ConfigureContainer(
+    private static IResourceBuilder<ContainerResource> AddSignozUi(
+        IDistributedApplicationBuilder builder,
+        string name,
+        string signozUiName,
+        string clickhouseName,
+        int? httpPort,
+        SignozHostingOptions options,
+        IResourceBuilder<ContainerResource> clickhouse) =>
+        ConfigureContainer(
                 builder.AddContainer(signozUiName, SignozContainerImageTags.SignozImage, SignozContainerImageTags.SignozTag),
                 options.Lifetime,
                 options.SignozUiContainerName)
@@ -101,7 +125,13 @@ public static class SignozHostingExtensions
             .WithHttpHealthCheck("/api/v1/health", endpointName: SignozContainerResource.UiEndpointName, statusCode: 200)
             .WaitFor(clickhouse);
 
-        var migrator = ConfigureContainer(
+    private static IResourceBuilder<ContainerResource> AddMigrator(
+        IDistributedApplicationBuilder builder,
+        string migratorName,
+        string clickhouseName,
+        SignozHostingOptions options,
+        IResourceBuilder<ContainerResource> clickhouse) =>
+        ConfigureContainer(
                 builder.AddContainer(migratorName, SignozContainerImageTags.OtelCollectorImage, SignozContainerImageTags.OtelCollectorTag),
                 options.MigratorLifetime,
                 options.MigratorContainerName)
@@ -116,12 +146,39 @@ public static class SignozHostingExtensions
                 "/signoz-otel-collector migrate bootstrap && /signoz-otel-collector migrate sync up && /signoz-otel-collector migrate async up")
             .WaitFor(clickhouse);
 
+    private static IResourceBuilder<SignozContainerResource> AddCollector(
+        IDistributedApplicationBuilder builder,
+        string name,
+        string assetsPath,
+        string clickhouseName,
+        string signozUiName,
+        int? otlpGrpcPort,
+        int? otlpHttpPort,
+        SignozHostingOptions options,
+        IResourceBuilder<ContainerResource> signozUi,
+        IResourceBuilder<ContainerResource> clickhouse,
+        IResourceBuilder<ContainerResource> migrator)
+    {
         var collector = new SignozContainerResource(name)
         {
             UiEndpointReference = new EndpointReference(signozUi.Resource, SignozContainerResource.UiEndpointName),
         };
+        return ConfigureCollector(builder, collector, assetsPath, clickhouseName, signozUiName, otlpGrpcPort, otlpHttpPort, options)
+            .WaitForCompletion(migrator)
+            .WaitFor(clickhouse)
+            .WaitFor(signozUi);
+    }
 
-        var collectorBuilder = ConfigureContainer(
+    private static IResourceBuilder<SignozContainerResource> ConfigureCollector(
+        IDistributedApplicationBuilder builder,
+        SignozContainerResource collector,
+        string assetsPath,
+        string clickhouseName,
+        string signozUiName,
+        int? otlpGrpcPort,
+        int? otlpHttpPort,
+        SignozHostingOptions options) =>
+        ConfigureContainer(
                 builder.AddResource(collector),
                 options.Lifetime,
                 options.CollectorContainerName)
@@ -141,8 +198,8 @@ public static class SignozHostingExtensions
                 targetPort: SignozContainerResource.HealthPort,
                 name: SignozContainerResource.HealthEndpointName,
                 scheme: "http")
-            .WithBindMount(otelConfigPath, "/etc/otel-collector-config.yaml")
-            .WithBindMount(opampConfigPath, "/etc/manager-config.yaml")
+            .WithBindMount(Path.Combine(assetsPath, "otel-collector-config.yaml"), "/etc/otel-collector-config.yaml")
+            .WithBindMount(Path.Combine(assetsPath, "otel-collector-opamp-config.yaml"), "/etc/manager-config.yaml")
             .WithEnvironment(ClickHouseHostEnvVar, clickhouseName)
             .WithEnvironment(SignozHostEnvVar, signozUiName)
             .WithEnvironment(ClickHouseDsnEnvVar, $"tcp://{clickhouseName}:9000")
@@ -155,13 +212,7 @@ public static class SignozHostingExtensions
             .WithArgs(
                 "-c",
                 "/signoz-otel-collector migrate sync check && /signoz-otel-collector --config=/etc/otel-collector-config.yaml --manager-config=/etc/manager-config.yaml --copy-path=/var/tmp/collector-config.yaml")
-            .WithHttpHealthCheck("/", endpointName: SignozContainerResource.HealthEndpointName, statusCode: 200)
-            .WaitForCompletion(migrator)
-            .WaitFor(clickhouse)
-            .WaitFor(signozUi);
-
-        return collectorBuilder;
-    }
+            .WithHttpHealthCheck("/", endpointName: SignozContainerResource.HealthEndpointName, statusCode: 200);
 
     /// <summary>
     /// Adds SigNoz OTLP env vars for a secondary exporter. Does not set <c>OTEL_EXPORTER_OTLP_ENDPOINT</c>
